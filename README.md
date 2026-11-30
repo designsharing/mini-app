@@ -649,7 +649,7 @@ interface Window {
     bluetoothDisconnect(callback?: (response: object | null) => void) => void
 
     /**
-     * 获取我的头像信息
+     * 获取当前账号的头像占位样式和可用的展示资料
      * @param callback 回调执行函数
      * @callback response 回调数据结构
      * --response示例
@@ -660,6 +660,9 @@ interface Window {
      *     color1   : string,  // 渐变结束色，默认 '#B8B8B8'
      *     background: string, // 背景渐变色 linear-gradient(to bottom, color0, color1)
      *     textColor: string,  // 文字颜色，默认'#fff'
+     *     username?: string, // 当前账号用户名，资料可用时返回，值可为空字符串
+     *     nickname?: string, // 当前账号昵称，资料可用时返回，值可为空字符串
+     *     avatarTempPath?: string // 当前账号头像地址，资料可用时返回，值可为空字符串
      *   },
      *   code: 0 | 1 //0代表请求正常，并返回数据data；1代表请求报错
      * }
@@ -670,7 +673,10 @@ interface Window {
      *     console.log(response.data.color1)     // '#5D60F6'
      *     console.log(response.data.background) // 'linear-gradient(to bottom, #85A3F9, #5D60F6)'
      *     console.log(response.data.textColor)  // '#FFFFFF'
+     *     console.log(response.data.nickname || response.data.username || '当前用户')
+     *     console.log(response.data.avatarTempPath) // 可直接作为图片地址；空值时使用占位头像
      * })
+     * 说明：code === 0 时也可能只返回头像样式，username、nickname 和 avatarTempPath 可全部缺省。
      */
     getMyAvatarInfo(callback?: (response: object | null) => void) => void
 
