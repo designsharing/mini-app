@@ -992,7 +992,35 @@ interface Window {
     contactCustomerService: (
       params: object,
       callback?: (response: object | null) => void
-    ) => void 
+    ) => void
+
+    /**
+     * 打开 Flutter 好友选择页
+     * @param multiSelectOrParams 布尔值 multiSelect（默认 false），或 { multiSelect, animatePreviousRoute? }
+     * animatePreviousRoute 不传或 false 时底页保持原位；true 时底页随选人弹框缩放。
+     * @param callback Flutter 回包后的回调函数（可选）
+     * @callback response Flutter 回包结构（SDK 透传）
+     * --response示例
+     * {
+     *   data: [{ username: string, nickname: string, avatarTempPath: string }], //成功为数组（可为空），失败约定为 []
+     *   code: 0 | 1
+     * }
+     * @example
+     * window.chat.chooseFriends(true, (response) => {
+     *   if (response?.code === 0) console.log('选中好友数', response.data.length)
+     * });
+     */
+    chooseFriends(callback?: (response: FriendsBridgeResponse) => void): void
+    chooseFriends(multiSelect?: boolean, callback?: (response: FriendsBridgeResponse) => void): void
+    chooseFriends(params: ChooseFriendsParams, callback?: (response: FriendsBridgeResponse) => void): void
+
+    /**
+     * 获取短期好友列表凭证。reason 可选，供宿主授权弹窗展示用途。
+     * 成功时 data 包含 friend_list_token 和可选的 expires_in（秒）。
+     * code 为 403 时，data.errCode 表示宿主拒绝或获取凭证失败的原因。
+     */
+    getFriends(callback?: (response: object | null) => void): void
+    getFriends(params: { reason?: string }, callback?: (response: object | null) => void): void
   }
 }
 ```
