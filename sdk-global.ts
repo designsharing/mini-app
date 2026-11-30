@@ -1,3 +1,14 @@
+export interface ChooseFriendsParams {
+  multiSelect: boolean
+  /** 默认 false；true 时底页随选人弹框缩放。 */
+  animatePreviousRoute?: boolean
+}
+
+export interface FriendsBridgeResponse {
+  data: { username: string; nickname: string; avatarTempPath: string }[]
+  code: number
+}
+
 export interface QueueData {
   name: string
   data: any
@@ -1212,6 +1223,13 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
       getOrgStructData: (callback?: (response: OrgStructResponse | null) => void) => void
       /** 隐藏系统键盘 */
       hideKeyboard: (callback?: (data: object | null) => void) => void
+      /** 打开好友选择页，默认单选；回包原样透传。 */
+      chooseFriends(callback?: (response: FriendsBridgeResponse | null) => void): void
+      chooseFriends(multiSelect?: boolean, callback?: (response: FriendsBridgeResponse | null) => void): void
+      chooseFriends(params: ChooseFriendsParams, callback?: (response: FriendsBridgeResponse | null) => void): void
+      /** 获取短期好友列表凭证；reason 用于宿主授权弹窗。 */
+      getFriends(callback?: (response: object | null) => void): void
+      getFriends(params: { reason?: string }, callback?: (response: object | null) => void): void
       /** 给好友发送消息 */
       sendMessageToFriend: (params: SendMessageToFriendParams, callback?: (data: object | null) => void) => void
       /**

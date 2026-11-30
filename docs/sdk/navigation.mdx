@@ -121,5 +121,78 @@ sendMessageToFriend: (params: object, callback?: (response: object | null) => vo
 window.chat.sendMessageToFriend({ userId: 12345 }, (response) => {
   console.log('跳转结果', response)
 });
+```
+
 说明：Flutter 侧限制每分钟最多调用 10 次。
+
+## chooseFriends
+
+打开 Flutter 好友选择页。调用路径：`window.chat.chooseFriends`。
+
+### 接口声明
+
+```typescript
+interface ChooseFriendsParams {
+  multiSelect: boolean
+  animatePreviousRoute?: boolean
+}
+
+interface FriendsBridgeResponse {
+  data: { username: string; nickname: string; avatarTempPath: string }[]
+  code: number
+}
+
+chooseFriends(callback?: (response: FriendsBridgeResponse | null) => void): void
+chooseFriends(multiSelect?: boolean, callback?: (response: FriendsBridgeResponse | null) => void): void
+chooseFriends(params: ChooseFriendsParams, callback?: (response: FriendsBridgeResponse | null) => void): void
+```
+
+### 参数与返回说明
+
+支持直接传回调、布尔值 `multiSelect` 或参数对象。`multiSelect` 默认 `false`，表示单选；`true` 表示多选。
+
+`animatePreviousRoute` 不传或为 `false` 时底页保持原位；为 `true` 时底页随选人弹框缩放。
+
+回调可选，SDK 透传宿主回包。成功时 `code` 为 `0`，`data` 为好友数组（可为空），每项包含 `username`、`nickname`、`avatarTempPath`；失败时 `code` 为 `1`，`data` 约定为 `[]`。回包可能为 `null`。
+
+### 调用示例
+
+```javascript
+window.chat.chooseFriends(true, (response) => {
+  if (response?.code === 0) console.log('选中好友数', response.data.length)
+})
+
+window.chat.chooseFriends({ multiSelect: false, animatePreviousRoute: true }, (response) => {
+  if (response?.code === 0) console.log('选中好友', response.data)
+})
+```
+
+## getFriends
+
+获取短期好友列表凭证。调用路径：`window.chat.getFriends`。
+
+### 接口声明
+
+```typescript
+getFriends(callback?: (response: object | null) => void): void
+getFriends(params: { reason?: string }, callback?: (response: object | null) => void): void
+```
+
+### 参数与返回说明
+
+`reason` 可选，供宿主授权弹窗展示用途；回调可选。
+
+成功时 `data` 包含 `friend_list_token` 和可选的 `expires_in`（秒）。`code` 为 `403` 时，`data.errCode` 表示宿主拒绝或获取凭证失败的原因。
+
+### 调用示例
+
+```javascript
+window.chat.getFriends({ reason: '用于选择一起参与活动的好友' }, (response) => {
+  if (response?.code === 0) {
+    const token = response.data.friend_list_token
+    // 使用短期凭证继续业务流程。
+  } else if (response?.code === 403) {
+    console.error('获取好友列表凭证失败', response.data?.errCode)
+  }
+})
 ```
