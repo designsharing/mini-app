@@ -67,6 +67,7 @@ interface Window {
      *   console.log('appConfig ',response)
      * });
      */
+    getAppConfig: (callback?: (response: object | null) => void) => void
 
     /**
      * 获取设备信息
@@ -493,15 +494,17 @@ interface Window {
     
     /**
      * flutter的键盘操作传过来的值
-     * @param data 
+     * @param callback 持续接收按键事件的回调
+     * @returns 取消监听函数；未传 callback 时返回 undefined。页面卸载时调用以释放监听。
      * keyTap：键盘按入数字
      * delete：键盘按入删除
      * done：键盘按入完成
      * value:传过来的数字或者小数点，该值是每个单独的数字，按下1，就传过来1，其他也是如此
      * @example
-     * window.chat.getFlutterKeyboardTap((response)=>{})
+     * const unsubscribe = window.chat.getFlutterKeyboardTap((response) => {})
+     * // 在页面卸载回调中执行：unsubscribe?.()
      */
-    getFlutterKeyboardTap(callback?: (response: object | null) => void)=>void
+    getFlutterKeyboardTap: (callback?: (response: object | null) => void) => (() => void) | undefined
 
     /**
      * 打开扫码
