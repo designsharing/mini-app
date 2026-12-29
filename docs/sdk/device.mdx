@@ -70,17 +70,33 @@ getDeviceInfo: (callback?: (response: object | null) => void) => void
       top: 47.0,    //顶部安全距离 number
       bottom: 34.0  //底部安全距离 number
     },
-    languageCode: "zh"  //设备当前语言信息
+    languageCode: "zh", //设备当前语言信息
+    iPhoneDuoPadding: { //可选，Duo 全屏区域的布局间距
+      top: 20, bottom: 0, left: 0, right: 84,
+      statusBarHeight: 135, //number，时间和 Wi-Fi 状态区域占用的高度，隐藏时为 0
+      capsuleHeight: 98, //number，小程序竖排胶囊占用的高度，隐藏或横排显示时为 0
+      buttonHeight: 56 //number，每个额外导航按钮占用的高度，包含按钮间距
+    }
   },
   code: 0 | 1 //0代表请求正常，并返回数据data；1代表请求报错
 }
+iPhoneDuoPadding 仅在 Duo 全屏窗口布局就绪后返回；无此字段时保留原导航。
+四边间距一起更新，不叠加 safeArea、不乘设备像素比；旋转、折叠或尺寸变化后可重新查询。
+三个高度字段仅适用于 iPhone Duo，旧版宿主可能不返回。字段缺失时沿用原布局，0 是有效值。
+所有间距和高度均为逻辑像素，示例值仅供参考，以实际回包为准。
+估算状态栏上方需避让的高度时，n 为实际竖排显示的额外导航按钮数量，包含返回键，不包含胶囊。
 ```
 
 ### 调用示例
 
 ```javascript
 window.chat.getDeviceInfo((response) => {
-  console.log('deviceInfo ',response.data)
+  if (response?.code !== 0 || !response.data?.iPhoneDuoPadding) return
+  const { statusBarHeight, capsuleHeight, buttonHeight } = response.data.iPhoneDuoPadding
+  if (statusBarHeight == null || capsuleHeight == null || buttonHeight == null) return
+  const n = 2 //示例：竖排显示返回键和一个业务按钮
+  const height = statusBarHeight + capsuleHeight + buttonHeight * n
+  console.log('需避让的高度', height)
 });
 ```
 

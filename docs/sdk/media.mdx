@@ -203,13 +203,21 @@ window.chat.getMyAvatarInfo((response) => {
 ### 接口声明
 
 ```typescript
-downloadFile: (url: string, options?: object) => Promise<object>
+downloadFile: (url: string, options?: {
+  origin?: string
+  allowConcurrent?: boolean
+  forceDownload?: boolean
+  timeoutSeconds?: number
+  requestId?: string
+  onProgress?: (progress: object) => void
+}) => Promise<object>
 ```
 
 ### 参数与返回说明
 
 ```text
-@param url 文件下载地址
+@param url 文件下载地址；仅支持 GET PDF
+@param options 可选来源、并发、缓存、超时和业务 requestId；allowConcurrent 默认 false
 @returns 下载结果 Promise
 --进行中回参（options.onProgress）
 {

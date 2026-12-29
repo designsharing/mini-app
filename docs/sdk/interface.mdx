@@ -252,6 +252,105 @@ window.chat.setNavigationBarTitle({ title: '首页' }, (response) => {
 });
 ```
 
+## setNavigationBarButtons
+
+设置 Duo 原生导航按钮
+
+调用路径：`window.chat.setNavigationBarButtons`。
+
+### 接口声明
+
+```typescript
+setNavigationBarButtons: (
+  params: { pageId: string; visible?: true; buttons: { id: string; icon: string; disabled?: boolean; loading?: boolean }[] }
+    | { pageId: string; visible: false; buttons?: { id: string; icon: string; disabled?: boolean; loading?: boolean }[] },
+  callback?: (response: object | null) => void
+) => void
+```
+
+### 参数与返回说明
+
+```text
+@param params 每次发送整体替换当前按钮配置
+pageId: string，必填且不能全为空白，每个页面实例使用唯一 ID
+visible: boolean，可选；true 显示原生返回键，false 隐藏整组，省略时只显示业务按钮
+buttons: array，最多 3 个，按数组顺序展示；仅 visible 为 false 时可省略
+按钮字段：
+id: string，非空、无首尾空格、组内唯一，不能使用保留值 back
+icon: string，包根目录相对路径（SVG/PNG），不允许 URL、Base64、../、前导 / 或查询参数
+图标文件非空且不超过 512 KiB，显示尺寸为 24 × 24 逻辑像素
+disabled / loading: boolean，可选，默认 false；为 true 时不发送点击事件
+@param callback 请求后执行函数
+--response示例
+{ data: {}, code: 0 } //配置已接收，不代表图标已解码
+{ data: { errCode: 'invalidParam' }, code: 403 } //整组校验失败，原配置不变
+{ data: { errCode: 'unavailable' }, code: 403 } //当前实例不支持
+```
+
+确认成功后再隐藏 H5 对应按钮；失败或无回包时保留原导航。
+
+页面切换、返回或按钮状态变化时重新发送当前页面完整配置；不要让旧页面覆盖新配置。
+
+原有胶囊显隐不受影响。外部小程序需在包内可信主页面、桥就绪后调用。
+
+点击事件通过 onNavBarClick 监听，建议先注册监听再配置按钮。
+
+### 调用示例
+
+```javascript
+window.chat.setNavigationBarButtons({
+  pageId: 'assets-1',
+  visible: true,
+  buttons: [{ id: 'bill', icon: 'duo-header-icons/bill.svg' }]
+}, (response) => {
+  if (response?.code === 0) console.log('设置成功')
+})
+
+// 只显示返回键
+window.chat.setNavigationBarButtons({ pageId: 'bill-1', visible: true, buttons: [] })
+
+// 隐藏整组
+window.chat.setNavigationBarButtons({ pageId: 'home-1', visible: false })
+```
+
+## onNavBarClick
+
+监听 Duo 原生导航按钮点击
+
+调用路径：`window.chat.onNavBarClick`。
+
+### 接口声明
+
+```typescript
+onNavBarClick: (callback: (response: { code: number; data: { pageId: string; buttonId: string } }) => void) => () => void
+```
+
+### 参数与返回说明
+
+```text
+@param callback 持续接收按钮点击事件的回调
+--response示例
+{ code: 0, data: { pageId: 'assets-1', buttonId: 'bill' } }
+pageId 为配置时的页面 ID；返回键的 buttonId 固定为 back，不会自动执行网页后退。
+同一 callback 重复注册只保留一份监听；仅接收新消息，不按 requiredId 过滤，不回放历史点击。
+@returns 解绑函数，小程序实例销毁时调用。无需手动调用 on/off。
+同一 callback 重复注册返回的解绑函数控制同一份监听；解绑后重新注册，旧解绑函数不会影响新监听。
+与 getFlutterKeyboardTap 使用相同的即时事件订阅机制，仅通过 onNavBarClick 接收导航点击。
+```
+
+### 调用示例
+
+```javascript
+const unsubscribe = window.chat.onNavBarClick(({ data, code }) => {
+  if (code !== 0 || data?.pageId !== currentPageId) return
+  if (data.buttonId === 'back') navigation.back()
+  if (data.buttonId === 'bill') openBillPage()
+})
+// currentPageId、navigation 和 openBillPage 由业务方提供
+// 小程序实例销毁时：
+// unsubscribe()
+```
+
 ## showPicker
 
 打开 Flutter 日期选择器，支持按月选择或日期区间选择

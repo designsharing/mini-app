@@ -5,26 +5,45 @@ description: "按功能查阅 页面跳转与聊天 相关 SDK 方法。"
 
 ## onOpenWebview
 
-打开Webview
+打开 WebView
 
 调用路径：`window.chat.onOpenWebview`。
 
 ### 接口声明
 
 ```typescript
-onOpenWebview(url: string) => void
+interface OpenWebviewResponse {
+  code: number
+  data?: {
+    success?: boolean
+    errCode?: string
+    permission?: string
+    bizCode?: string | number
+    message?: string
+    result?: unknown
+    reason?: string
+    [key: string]: unknown
+  } | null
+}
+
+onOpenWebview: (url: string, callback?: (response: OpenWebviewResponse) => void) => void
 ```
 
 ### 参数与返回说明
 
 ```text
 @param url 要打开的网页地址
+@param callback 可选。Flutter 回传本次请求的 requiredId 时，SDK 调用一次回调。
+顶层 code 为 0 表示成功，403 表示调用被拒绝或执行失败，具体原因见 data.errCode。data 保留宿主的 methodParam。
 ```
 
 ### 调用示例
 
 ```javascript
 window.chat.onOpenWebview('https://example.com')
+window.chat.onOpenWebview('https://example.com', ({ code, data }) => {
+  if (code === 403) console.log(data?.errCode, data?.message)
+})
 ```
 
 ## onHomeBack
