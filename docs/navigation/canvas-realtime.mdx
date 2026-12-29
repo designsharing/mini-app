@@ -1,0 +1,214 @@
+---
+title: "Canvas 游戏接入示例"
+description: "在大厅、Tab、详情页和弹窗之间切换时，按实际访问顺序返回。"
+---
+
+适用于在同一个 Canvas 内切换画面、没有浏览器路由的游戏。先按[导航接入指南](/navigation/overview)确认 SDK 能力，再使用 [createNavigation](/navigation/create-navigation) 的 `managed` 模式。
+
+**游戏确定要打开一个可返回的页面时，立即调用一次 `navigation.push()`。SDK 通过 `onRouteChange` 告知当前应显示的页面，游戏据此更新画面。** 返回按钮只调用 `navigation.back()`。当系统返回或侧滑产生了业务后退时，也从同一个回调恢复画面。
+
+这里的“上报”指游戏在本机把一次访问交给 SDK 记录，无需请求业务服务器。
+
+## 何时启用实时上报
+
+- **当前仍靠轮询的版本**先保持原配置，省略 `routeReporting`。默认值为 `'deferred'`，SDK 会给尚未上报的 Canvas 跳转留出有限时间。它无法识别空白点击是否会打开新页面。
+- **所有跳转都已同步记录后**，在唯一的 `createNavigation()` 配置中加入 `routeReporting: 'immediate'`。SDK 会直接使用已提交的栈，不再监听 Canvas 轻点来推测是否即将切页，也无需兼容等待。iOS 边缘手势及两端的重复返回保护仍然有效。
+- 若有页面还靠定时器、动画结束或网络完成后才补写历史，请先完成下方迁移。只改配置可能导致从内页误退出。切换配置后从新 WebView 开始测试，保留原来的单实例注册方式。
+
+## 迁移现有导航逻辑
+
+把散落在各页面的返回处理集中到一个模块。若启动时大厅还未就绪，先保存最新目标，待界面就绪后再渲染。原有定时扫描可用于排查画面差异，停止用扫描结果写入历史。
+
+## 哪些操作需要上报
+
+| 游戏操作 | 游戏方调用 | 游戏方如何更新画面 |
+| --- | --- | --- |
+| 确认切换 Tab、打开新页面或可单独返回的弹窗 | 同一个事件处理函数内调用一次 `navigation.push({ id })` | 在 `onRouteChange` 中先显示正确目标，资源和动画可稍后完成 |
+| 刷新数据、滑动列表、拖动、点击当前 Tab | 无需调用导航 | 保持当前访问位置 |
+| 用户按游戏自己的返回按钮或关闭可返回弹窗 | 只调用一次 `navigation.back()` | 收到回调后显示来源页，清理离开页面的输入区域 |
+| 宿主返回、边缘侧滑 | 无需从游戏再次调用返回 | 只处理 SDK 的回调 |
+| 切回初始大厅 | 不额外请求关闭 | 等用户下一次独立返回，由 SDK 处理关闭 |
+
+在 Android 和 iOS 的 `managed` 模式下，首次后退提交后 450 毫秒内，SDK 尝试合并第二次返回。SDK 侧滑按起手时间判断，宿主返回按网页可观察到的事件时间判断。重复动作不延长保护期，成功提交新页面会解除保护。用户有意快速退两层也可能被合并。请勿用固定延时规避保护。
+
+## 游戏方代码示例
+
+以下是替换游戏侧导航逻辑的示例。SDK 提供 `chat.createNavigation()`、`navigation.push()`、`navigation.back()` 和 `navigation.dispose()`。`onRouteChange` 由游戏实现，SDK 调用。**下面的 `ui` 方法和按钮名称都属于游戏方示例**，请对应到项目的大厅、窗口、资源加载和事件绑定代码。
+
+```js
+// 游戏方模块。整个游戏根实例共用一份。
+let navigation
+let ui
+let currentVisit
+let unbind = []
+
+export function install() {
+  if (navigation) return
+  if (typeof window.chat?.createNavigation !== 'function') {
+    throw new Error('请先加载包含导航功能的 SDK')
+  }
+
+  // 在原有环境判断通过、SDK 已加载后调用一次。
+  navigation = window.chat.createNavigation({
+    mode: 'managed',
+    // 仅在所有页面均按下面的 openPage 方式提交后启用。
+    routeReporting: 'immediate',
+    initialRoute: { id: 'root' },
+
+    // 首次注册时就会同步调用，此时外层 navigation 还没赋值。
+    onRouteChange(route, { index, action }) {
+      // 每次提交都创建新的对象，同页重开也能区分前后两次访问。
+      currentVisit = { route, index, action }
+      if (ui) applyVisit(currentVisit)
+    },
+  })
+}
+
+// 游戏方在大厅容器就绪时调用。只应用最新目标，不再 push 首页。
+export function onGameReady(gameUI) {
+  if (ui === gameUI) return
+  // UI 重建时只换按钮监听，继续复用 navigation。
+  for (const off of unbind) off()
+  ui = gameUI
+  if (currentVisit) {
+    currentVisit = { ...currentVisit } // 让旧 UI 的异步加载失效。
+    applyVisit(currentVisit)
+  }
+  // 以下四个游戏方方法各返回解绑函数。处理函数见下方同一模块。
+  unbind = [
+    ui.onTabSelected(onTabSelected),
+    ui.onActivityClicked(onActivityClicked),
+    ui.onJoinRoomClicked(onJoinRoomClicked),
+    ui.onBackClicked(onBackClicked),
+  ]
+}
+
+function applyVisit(visit) {
+  const { route, index } = visit
+  ui.setBackLabel(index === 0 ? '关闭' : '返回')
+
+  // 游戏方同步切换到目标页，或显示该页的加载状态。
+  // 已有页面优先复用。离开的页面立即停止接收输入。
+  ui.showTarget(route, index)
+  if (ui.needsData(route)) void loadData(visit)
+}
+
+async function loadData(visit) {
+  try {
+    // 仅准备资源和数据，加载函数内部不要自行打开页面。
+    const data = await ui.loadData(visit.route)
+    if (currentVisit !== visit) return
+    ui.showData(visit.route, data)
+  } catch (error) {
+    if (currentVisit !== visit) return
+    // 在当前页展示失败和重试入口，重试资源加载无需再写历史。
+    ui.showLoadError(visit.route, error)
+  }
+}
+
+export function openPage(route) {
+  // 只在游戏已确认允许进入时调用。成功时回调已经负责切换画面。
+  if (!navigation || !ui || !currentVisit) return false
+  if (!navigation.push(route)) {
+    // 游戏方保持当前画面和选中 Tab，不排队补写。
+    ui.showMessage('暂时无法打开，请稍后重试')
+    return false
+  }
+  return true
+}
+
+export function requestBack() {
+  // 这里不要先关窗口，也不要接着执行第二次返回。
+  return navigation?.back() ?? 'unavailable'
+}
+
+// 游戏根实例真正销毁时调用。不要在关闭弹窗或切换 Tab 时调用。
+export function dispose() {
+  for (const off of unbind) off()
+  unbind = []
+  currentVisit = undefined
+  ui = undefined
+  navigation?.dispose()
+  navigation = undefined
+}
+```
+
+游戏启动时调用 `install()`，大厅容器就绪时调用 `onGameReady(gameUI)`。如果这两个步骤都在现有 `NavigationBridge` 内实现，直接复用该模块。切换场景、Tab 或重建某个面板时保持原导航实例。
+
+下面的按钮回调写在同一个游戏模块中。示例沿用大厅的 `root`、战绩的 `tab:1`、我的的 `tab:2`，其他 ID 可换成游戏已有的完整标识。游戏方的 `ui.onTabSelected(listener)` 只转发用户主动选择的 Tab ID，如战绩按钮传入 `'tab:1'`。渲染时设置选中态不要再次触发选择事件。
+
+```js
+// 游戏方在不同 Tab 之间切换时调用。再次点击当前 Tab 无需新增访问。
+function onTabSelected(tabId) {
+  if (!currentVisit || currentVisit.route.id === tabId) return false
+  return openPage({ id: tabId })
+}
+
+// 游戏方确认这次跳转可执行后，在原点击处理函数中调用。
+function onActivityClicked() {
+  return openPage({ id: 'layer:activity' })
+}
+
+function onJoinRoomClicked() {
+  return openPage({ id: 'window:joinRoom' })
+}
+
+// 游戏内的返回按钮、可返回弹窗的关闭按钮统一调用。
+function onBackClicked() {
+  return requestBack()
+}
+```
+
+在游戏根实例中执行下面的启动代码。示例假设上述两个代码块已放在 `navigation-bridge.js`。若直接接入原有 `NavigationBridge`，只需在对应生命周期调用这些方法，不要创建第二份模块。
+
+```js
+import { install, onGameReady, dispose } from './navigation-bridge.js'
+
+// 游戏方在原有启动分支内调用，SDK 脚本应先于本模块加载。
+install()
+const offReady = game.onHallReady(gameUI => onGameReady(gameUI))
+game.onDestroy(() => {
+  offReady()
+  dispose()
+})
+```
+
+## 跳转和返回的处理顺序
+
+1. **前进。** 先判断是否允许进入，再调用 `push()`。如果用户已进入一张可返回的加载页，在展示加载页时就记录这次访问。若权限检查或确认框尚未结束，且用户仍停在原页，等确认通过再记录。异步确认完成时核对来源访问仍有效，防止迟到的结果把用户带走。
+2. **画面切换。** `change.action` 为 `initial`、`push` 或 `popstate`。三种情况都以回调的 `route` 和 `index` 为准。第一次回调也可能恢复刷新前的历史项。游戏根据目标恢复 Tab、场景和弹窗，避免渲染逻辑再次触发导航。不要在回调内调用 `push()` 或 `back()`。
+3. **返回。** `navigation.back()` 返回 `back-requested` 时等待路由回调，再关闭离开的那一层。返回 `close-requested` 时等待宿主关闭。遇到 `busy` 保持当前状态，不排队补退。遇到 `unavailable` 等页面恢复可用后允许用户重试。到达 `index === 0` 时只显示入口，下一次独立返回才退出。
+4. **异步加载与动画。** `managed` 模式的回调同步生效，SDK 不等待游戏返回的 Promise。游戏应立即更新当前目标和可交互区域，随后加载数据、播放动画。异步任务完成后再核对访问对象，旧任务只能清理自己持有的资源。旧节点和新页面复用同一个实例时，先取消旧退场动画，再重新显示。
+5. **同页重开。** “加入牌局 → 返回大厅 → 马上再进加入牌局”包含两次独立访问。第二次打开立即调用 `push()`，即使 ID 相同也应接受新访问。不要按页面名或固定时间过滤重开，也不要依靠扫描尚未退场的节点来判断用户重新打开了它。
+
+### 业务状态由游戏保存
+
+- `route.id` 是非空字符串。能通过 ID 恢复目标时只传 `{ id }`。需要区分不同详情时，可传 `{ id: 'record/detail', params: { recordId: '42' } }`。可选的 `params` 只接受普通对象，属性值可为字符串、有限数字、布尔值或 `null`。它会进入浏览器历史，避免放入凭证、私人数据或完整游戏对象。
+- 游戏自行保存列表滚动位置、筛选条件、牌桌数据和节点引用。若多个页面共用同一场景，游戏要能从目标路由恢复对应画面。退出弹窗时同步隐藏它的 HTML 输入框、遮罩和触摸区域，尤其要检查“加入牌局”的粘贴输入框。单独停用 Canvas 节点可能仍会留下可点击的 HTML 元素。
+- `push()` 返回 `false` 时保持来源页，不打开目标，不修改游戏的访问记录。检查是否正在返回或实例已卸载。参数格式错误会抛出异常，应修正调用参数。避免用定时器反复补写。
+- `index` 代表实际访问位置。再次点选大厅 Tab 时，如果它是一次新的访问，画面虽然也是大厅，位置仍可能大于 0。请勿用页面名、当前可见层数或 `history.length` 判断是否应退出。
+
+## 边缘交互
+
+- iOS 仅识别从左侧 28 CSS px 内开始的单指右滑。轻点、明显的上下滚动和静止约 450 毫秒后才起拖的操作留给原控件。有效侧滑可能先收到 SDK 合成的 `touchcancel`，再收到真实的 `touchend`。取消时清理拖动状态，触点已经取消时不要在 `touchend` 再触发一次点击。
+- 如果游戏画布已经自行处理所有拖动，且样式为 `touch-action: none`，SDK 也能在 WebKit 把移动事件标记为不可取消时识别边缘右滑。保留依赖浏览器滚动区域的原有样式。
+- 需要让原控件独占左缘横向拖动时，在触摸开始前给该元素或祖先加 `data-sdk-navigation-ignore`。整块 Canvas 设置此属性会跳过这块画布的 SDK 侧滑，保留游戏内返回按钮。仅在冲突组件打开期间启用标记，关闭后移除。它不能阻止宿主直接执行返回。
+- SDK 只调整自己创建的 vConsole 浮钮。游戏方创建的浮钮要自行停靠在返回区外，调试面板应同时处理取消和结束手势。
+
+## 联调验收
+
+在目标宿主里分别测试 Android 底部系统返回、iOS 最左边缘右滑和游戏内返回按钮。联调时记录每次 `push()` 的结果，以及回调中的 `action`、`index`、`route.id` 和时间。同步检查实际画面、按钮能否点击，等旧动画和网络响应结束后再核对一次。
+
+| 操作 | 预期结果 |
+| --- | --- |
+| 大厅直达详情，随后返回 | 位置从 0 到 1 再回 0，不出现未访问过的列表。 |
+| 大厅 → 战绩 → 我的 → 活动中心 | 分次返回到我的、战绩、大厅。到达大厅时仍在游戏内，再次独立返回才退出。 |
+| 加入牌局 → 返回 → 立即重开 → 立即返回 | 两次打开各有一次成功提交。每次返回只关一层，底部 Tab 仍能点击。 |
+| 网络较慢时打开详情，在加载期间返回 | 回到来源页。旧请求成功或失败后均不重开详情，也不覆盖新页面。 |
+| 点击被拒绝的入口、重复点击当前 Tab、刷新列表 | 不新增历史，不需要额外返回。 |
+| 侧滑后点返回、点返回后侧滑、Android 底键双击。第二次事件落在保护期内 | 应只提交一次后退，没有延迟补退。刚回到初始入口时保持游戏打开。保护结束后再次独立返回可正常退出。 |
+| 左边缘轻点、长按、先稍向右再向上滚动 | 控件和列表按游戏原行为响应，无意外跳转或残留拖动。 |
+
+旧版轮询有短暂的兼容保护，但 SDK 不能从 Canvas 像素推断实际页面。若只有游戏画面变化却没有对应提交，先核查真实跳转入口。若目标回调已正确到达而画面不符，检查旧动画、旧请求和输入层。Android 系统返回依赖宿主执行 WebView 历史后退。宿主直接关闭、实际按键被延迟转发、浏览器跳过或拒绝恢复历史时，SDK 无法保证拦截。应核对游戏页面和访问位置，恢复网页历史时产生的额外浏览器事件不代表游戏多退了一层。
+
+如果项目已有独立网页路由并自行维护历史，请改用 [已有路由接入方式](/navigation/create-navigation)，不要同时启用本文的 `managed` 写入逻辑。

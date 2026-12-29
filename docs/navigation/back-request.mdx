@@ -1,0 +1,64 @@
+---
+title: "onBackRequest（已有应用）"
+description: "维护已有返回处理函数，了解解绑、失败处理和离页补偿。"
+---
+
+<Warning>
+本页供已使用 `onBackRequest` 的应用维护。新应用请使用 [createNavigation](/navigation/create-navigation)。同一文档不能混用这两个接口。
+</Warning>
+
+## 接口声明
+
+```typescript
+/** 应用自行判断当前页面；SDK 不维护业务页面栈。 */
+export interface BackRequestEvent {
+  reason: 'back' | 'page-leave'
+}
+
+export type BackRequestHandler = (event: BackRequestEvent) => void | Promise<void>
+
+export interface BackRequestOptions {
+  /** 默认为 false。离页补偿无法等待异步判断，需在回调内同步决定是否 closeApp。 */
+  pageLeaveFallback?: boolean
+}
+
+interface BackRequestApi {
+  onBackRequest(handler: BackRequestHandler, options?: BackRequestOptions): () => void
+}
+```
+
+## 参数与返回值
+
+调用 `window.chat.onBackRequest(handler, options?)` 注册处理函数，返回解绑函数。应用自行判断是否位于入口。收到 `back` 时可异步处理，收到 `page-leave` 时必须同步决定是否关闭。
+
+此方式独占当前文档的浏览器历史，不能同时使用业务 `pushState`、hash 路由或其他返回保护。
+
+## 调用示例
+
+`app` 由应用提供。示例显式开启离页补偿，默认关闭。
+
+```js
+const unsubscribe = window.chat.onBackRequest(({ reason }) => {
+  // 业务自己判断首页；离页时必须同步决定，不能先 await。
+  if (app.isHome()) {
+    window.chat.closeApp()
+    return
+  }
+  if (reason === 'back') return app.goBack()
+}, { pageLeaveFallback: true })
+
+// 退出该模式时解绑。
+// unsubscribe()
+```
+
+## 顺序与失败处理
+
+- 同一文档只允许注册一个处理函数。SDK 从宿主心跳确认应用身份后才派发请求，等待期间的返回不会补发。
+- 异步回调执行期间不并发、不排队。回调结束、抛错或 Promise 被拒绝时，SDK 均不会自动关闭应用。需要退出时由应用调用 `window.chat.closeApp()`，身份确认后每个注册会话最多请求关闭一次。
+- 历史恢复超时或失败时停止监听，不自动关闭。解绑后停止派发，重复解绑无副作用。等旧回调和历史恢复结束后才能重新注册。
+
+## 离页补偿
+
+`pageLeaveFallback` 默认为 `false`。启用后，若应用身份已确认、页面未发生用户激活、离页时未进入往返缓存，且保护记录有效、没有正在处理的返回或关闭请求，SDK 每个注册会话最多同步派发一次 `page-leave`。
+
+刷新或跨文档跳转也可能触发离页。只有应用能同步判断应当退出时才启用此选项。离页过程无法等待异步判断，也无法保证宿主收到关闭请求。

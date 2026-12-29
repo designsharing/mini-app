@@ -32,6 +32,15 @@
           "sdk/bot",
           "sdk/support"
         ]
+      },
+      {
+        "group": "应用内导航与返回",
+        "pages": [
+          "navigation/overview",
+          "navigation/create-navigation",
+          "navigation/canvas-realtime",
+          "navigation/back-request"
+        ]
       }
     ]
   }

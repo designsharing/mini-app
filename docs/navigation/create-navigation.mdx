@@ -1,0 +1,154 @@
+---
+title: "createNavigation"
+description: "使用 SDK 管理访问记录，或接入现有浏览器路由。"
+---
+
+调用 `window.chat.createNavigation(options)` 创建导航实例。请先阅读[导航接入指南](/navigation/overview)，确认加载的 SDK 支持此方法。每个应用只选下面一种接法，不能同时注册 `onBackRequest`。
+
+## 接口声明
+
+```typescript
+interface NavigationApi {
+  createNavigation(options: ManagedNavigationOptions): MiniAppNavigation
+  createNavigation(options: RouterNavigationOptions): RouterNavigation
+}
+
+export interface MiniAppRoute {
+  /** 游戏方定义的可恢复页面标识。详情内容可用可选的 params 区分。 */
+  id: string
+  params?: Record<string, string | number | boolean | null>
+}
+
+export interface NavigationChange {
+  /** 本次打开的初始入口为 0。使用实际访问位置，不依赖页面名称或 history.length。 */
+  index: number
+  action: 'initial' | 'push' | 'popstate'
+}
+
+export interface ManagedNavigationOptions {
+  mode?: 'managed'
+  initialRoute: MiniAppRoute
+  /** 默认 deferred，兼容稍后上报的 Canvas。仅在每次展示新页面前同步 push 时使用 immediate。 */
+  routeReporting?: 'deferred' | 'immediate'
+  /** 游戏方同步更新目标画面。注册时立即调用，刷新可恢复当前访问。回调内不要再次 push 或 back。 */
+  onRouteChange(route: MiniAppRoute, change: NavigationChange): void
+}
+
+export interface RouterNavigationOptions {
+  mode: 'router'
+  /** 仅在确认到达本次应用入口时返回 false。位置尚未就绪时应抛错，防止误关。 */
+  canGoBack(): boolean
+  /** 应用入口前仍有 WebView 历史时提供。SDK 在入口接管 iOS 侧滑关闭容器。 */
+  canGoBackInWebView?(): boolean
+  /** 等实际路由提交、取消或失败后结束 Promise。返回 void 时必须通过 subscribe 告知提交。 */
+  back(): void | Promise<void>
+  /** 路由提交后通知 SDK，返回取消监听函数。 */
+  subscribe(onChange: () => void): () => void
+}
+
+export type NavigationBackResult = 'back-requested' | 'close-requested' | 'busy' | 'unavailable'
+
+export interface RouterNavigation {
+  /** 只发起一次返回。busy 时不补发，unavailable 时保持当前页，恢复后可重试。 */
+  back(): NavigationBackResult
+  /** 仅在游戏根实例销毁时卸载。切换场景、Tab 或弹窗时继续复用同一实例。 */
+  dispose(): void
+}
+
+export interface MiniAppNavigation extends RouterNavigation {
+  /** 每次实际前进提交一次。false 表示未接受且不会排队，游戏应保留原画面。 */
+  push(route: MiniAppRoute): boolean
+}
+```
+
+## 参数与返回值
+
+- `managed` 为默认模式。传入入口 `initialRoute`，在 `onRouteChange` 中同步更新画面。首次回调发生在注册期间，可能恢复刷新前的访问位置。回调内不要再发起跳转。
+- `router` 使用已有路由。通过 `canGoBack` 判断当前位置，通过 `back` 请求一次后退，通过 `subscribe` 通知实际提交。入口前仍有 WebView 历史时提供 `canGoBackInWebView`。
+- 只有 `managed` 提供 `push(route)`。返回 `false` 时保持原画面，不排队重试。两种模式均提供 `back()` 和 `dispose()`。
+
+| `navigation.back()` 返回值 | 游戏应如何处理 |
+| --- | --- |
+| `back-requested` | 已请求后退，等待路由实际提交，不能自行再关一层 |
+| `close-requested` | 已请求关闭，等待宿主退出，不能再调其他关闭接口 |
+| `busy` | 正在返回、恢复历史、关闭或合并重复请求。保留当前画面，不补发 |
+| `unavailable` | 实例已卸载、路由位置或关闭通道暂不可用。恢复后允许用户再次操作 |
+
+## 调用示例
+
+示例中的 `app`、`router` 和事件绑定方法由应用提供。绑定方法返回解绑函数。路由示例在 JavaScript 模块中执行。
+
+<Tabs>
+<Tab title="managed · SDK 管理">
+
+只有全部跳转都能在显示前同步提交时才启用 `immediate`。仍依赖轮询或延迟提交时保留默认的 `deferred`。详见 [Canvas 游戏接入示例](/navigation/canvas-realtime)。
+
+```js
+let currentId;
+const navigation = window.chat.createNavigation({
+  mode: 'managed',
+  initialRoute: { id: 'home' },
+  routeReporting: 'immediate', // 所有跳转都先提交再显示时才启用。
+  onRouteChange(route, { index }) {
+    // 游戏方实现。注册期间即同步调用，不能在这里引用外层 navigation。
+    currentId = route.id;
+    app.renderPage(route.id, route.params ?? {});
+    app.setBackLabel(index === 0 ? '关闭' : '返回');
+  },
+});
+
+function open(route) {
+  if (!navigation.push(route)) {
+    // 游戏方保留来源页，不改选中项，不排队重试。
+    app.showMessage('暂时无法打开，请稍后重试');
+  }
+}
+
+const offTab = app.onTabSelected(id => {
+  if (id !== currentId) open({ id }); // 重复点当前 Tab 不新增访问。
+});
+const offDetail = app.onDetailClicked(itemId => open({ id: 'detail', params: { itemId } }));
+const offBack = app.onBackClicked(() => navigation.back());
+app.onDestroy(() => {
+  offTab();
+  offDetail();
+  offBack();
+  navigation.dispose();
+});
+```
+
+</Tab>
+<Tab title="router · 已有路由">
+
+页面前进和替换仍调用原路由，避免重复写入浏览器历史。
+
+```js
+await router.ready(); // 游戏方等原路由完成首次提交。
+const navigation = window.chat.createNavigation({
+  mode: 'router',
+  canGoBack() {
+    const index = router.readCurrentAppIndex();
+    if (!Number.isSafeInteger(index) || index < 0) throw new Error('路由尚未就绪');
+    return index > 0;
+  },
+  // 若入口之前没有其他 WebView 记录，可省略下一行。
+  canGoBackInWebView: () => router.hasEarlierBrowserEntry(),
+  // 游戏方只发起一次后退，等实际提交、取消或失败后再结束 Promise。
+  back: () => router.backOneAndWaitForSettlement(),
+  subscribe: listener => router.onRouteCommitted(listener), // 返回解绑函数。
+});
+
+const offDetail = app.onDetailClicked(id => router.push('/detail/' + encodeURIComponent(id)));
+const offBack = app.onBackClicked(() => navigation.back());
+app.onDestroy(() => {
+  offDetail();
+  offBack();
+  navigation.dispose();
+});
+```
+
+- 将本次应用入口标记为 0。`push` 增加位置，`replace` 保持原位置，前进和后退恢复对应位置。路由提交后先更新位置，再通知 `subscribe` 提供的监听函数。`history.length` 包含前进记录，不能用来判断首页。
+- 可能异步、取消或失败时必须返回 Promise。确认后还要等到路由实际提交。用户取消时结束 Promise，保留当前页，不伪造提交。`history.back()` 只发起后退，不能包装成立即完成的 Promise。仅当确保会收到提交通知时可返回 `void`，否则后续返回可能一直为 `busy`。
+
+</Tab>
+</Tabs>
