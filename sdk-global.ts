@@ -1,12 +1,60 @@
-export interface ChooseFriendsParams {
-  multiSelect: boolean
-  /** 默认 false；true 时底页随选人弹框缩放。 */
-  animatePreviousRoute?: boolean
+/** 应用自行判断当前页面；SDK 不维护业务页面栈。 */
+export interface BackRequestEvent {
+  reason: 'back' | 'page-leave'
 }
 
-export interface FriendsBridgeResponse {
-  data: { username: string; nickname: string; avatarTempPath: string }[]
-  code: number
+export type BackRequestHandler = (event: BackRequestEvent) => void | Promise<void>
+
+export interface BackRequestOptions {
+  /** 默认为 false。离页补偿无法等待异步判断，需在回调内同步决定是否 closeApp。 */
+  pageLeaveFallback?: boolean
+}
+
+export interface MiniAppRoute {
+  /** 游戏方定义的可恢复页面标识。详情内容可用可选的 params 区分。 */
+  id: string
+  params?: Record<string, string | number | boolean | null>
+}
+
+export interface NavigationChange {
+  /** 本次打开的初始入口为 0。使用实际访问位置，不依赖页面名称或 history.length。 */
+  index: number
+  action: 'initial' | 'push' | 'popstate'
+}
+
+export interface ManagedNavigationOptions {
+  mode?: 'managed'
+  initialRoute: MiniAppRoute
+  /** 默认 deferred，兼容稍后上报的 Canvas。仅在每次展示新页面前同步 push 时使用 immediate。 */
+  routeReporting?: 'deferred' | 'immediate'
+  /** 游戏方同步更新目标画面。注册时立即调用，刷新可恢复当前访问。回调内不要再次 push 或 back。 */
+  onRouteChange(route: MiniAppRoute, change: NavigationChange): void
+}
+
+export interface RouterNavigationOptions {
+  mode: 'router'
+  /** 仅在确认到达本次应用入口时返回 false。位置尚未就绪时应抛错，防止误关。 */
+  canGoBack(): boolean
+  /** 应用入口前仍有 WebView 历史时提供。SDK 在入口接管 iOS 侧滑关闭容器。 */
+  canGoBackInWebView?(): boolean
+  /** 等实际路由提交、取消或失败后结束 Promise。返回 void 时必须通过 subscribe 告知提交。 */
+  back(): void | Promise<void>
+  /** 路由提交后通知 SDK，返回取消监听函数。 */
+  subscribe(onChange: () => void): () => void
+}
+
+export type NavigationBackResult = 'back-requested' | 'close-requested' | 'busy' | 'unavailable'
+
+export interface RouterNavigation {
+  /** 只发起一次返回。busy 时不补发，unavailable 时保持当前页，恢复后可重试。 */
+  back(): NavigationBackResult
+  /** 仅在游戏根实例销毁时卸载。切换场景、Tab 或弹窗时继续复用同一实例。 */
+  dispose(): void
+}
+
+export interface MiniAppNavigation extends RouterNavigation {
+  /** 每次实际前进提交一次。false 表示未接受且不会排队，游戏应保留原画面。 */
+  push(route: MiniAppRoute): boolean
 }
 
 export interface QueueData {
@@ -23,6 +71,27 @@ export interface KeepHeartResponseData {
 }
 
 export type KeepHeartCallback = (data: object | null) => void
+
+/** 版本查询回包；data 保留 Flutter 返回的值。 */
+export interface FlutterVersionResponse {
+  code: number
+  data: unknown
+}
+
+/** 打开 WebView 的宿主回包，code 403 表示调用被拒绝或执行失败，具体原因见 data.errCode。 */
+export interface OpenWebviewResponse {
+  code: number
+  data?: {
+    success?: boolean
+    errCode?: string
+    permission?: string
+    bizCode?: string | number
+    message?: string
+    result?: unknown
+    reason?: string
+    [key: string]: unknown
+  } | null
+}
 
 export type RequestSharedLinkParams = Record<string, unknown>
 
@@ -80,16 +149,6 @@ export interface ContactCustomerServiceResponse {
 }
 
 export type ContactCustomerServiceCallback = (response: ContactCustomerServiceResponse) => void
-
-export interface OrgStructData {
-  departments: unknown[]
-  users: unknown[]
-}
-
-export interface OrgStructResponse {
-  data: OrgStructData
-  code: number
-}
 
 export type WsActionQueueData = {
   requestId: string
@@ -153,6 +212,33 @@ export interface SetNavigationBarTitleParams {
   title: string
 }
 
+export interface DeviceInfoResponse {
+  code: number
+  data?: {
+    safeArea?: { top: number; bottom: number }
+    languageCode?: string
+    /** 仅在 Duo 全屏窗口布局就绪时返回，单位为逻辑像素。 */
+    iPhoneDuoPadding?: { top: number; bottom: number; left: number; right: number }
+    [key: string]: unknown
+  } | null
+}
+
+export interface NavigationBarButton {
+  id: string
+  icon: string
+  disabled?: boolean
+  loading?: boolean
+}
+
+export type SetNavigationBarButtonsParams =
+  | { pageId: string; visible?: true; buttons: NavigationBarButton[] }
+  | { pageId: string; visible: false; buttons?: NavigationBarButton[] }
+
+export interface NavBarClickEvent {
+  code: number
+  data: { pageId: string; buttonId: string }
+}
+
 export interface ShowPickerParams {
   /** true 为日期区间，false 为按月选择。 */
   isTimePeriod?: boolean
@@ -166,6 +252,35 @@ export interface ShowPickerParams {
 export interface SendMessageToFriendParams {
   userId: number | string
 }
+
+
+export interface MyAvatarInfoData {
+  /** 占位头像显示的文字。 */
+  text: string
+  /** 渐变起始色。 */
+  color0: string
+  /** 渐变结束色。 */
+  color1: string
+  /** 可直接用于 CSS 的渐变背景。 */
+  background: string
+  /** 占位头像文字颜色。 */
+  textColor: string
+  /** 当前账号资料可用时返回。 */
+  username?: string
+  /** 当前账号资料可用时返回。 */
+  nickname?: string
+  /** 头像地址；可能为空字符串。 */
+  avatarTempPath?: string
+}
+
+export interface MyAvatarInfoResponse {
+  data: MyAvatarInfoData
+  code: number
+}
+
+export type MyAvatarInfoCallback = (response: MyAvatarInfoResponse) => void
+
+
 
 export interface DownloadFileProgressData {
   url: string
@@ -185,6 +300,16 @@ export interface DownloadFileResultData {
 }
 
 export interface DownloadFileOptions {
+  /** 可选下载来源；与完整 URL 的来源必须一致。 */
+  origin?: string
+  /** 是否允许并发下载，默认 false。 */
+  allowConcurrent?: boolean
+  /** 是否跳过 Flutter 本地缓存，默认 false。 */
+  forceDownload?: boolean
+  /** 下载超时时间，单位为秒，默认 3000。 */
+  timeoutSeconds?: number
+  /** 业务侧任务标识；不传时由 SDK 自动生成。 */
+  requestId?: string
   onProgress?: (progress: DownloadFileProgressData) => void
 }
 
@@ -589,7 +714,49 @@ export interface FlutterShowCashierSheetType {
 /** 高级包可在独立类型产物中扩展的 API 区域。 */
 export interface AdvancedChatApiExtension {}
 
+export interface ChooseFriendsParams {
+  /** 是否允许多选，默认 false。 */
+  multiSelect?: boolean
+  /** 不传或 false 时底页保持原位；true 时底页随选人弹框缩放。 */
+  animatePreviousRoute?: boolean
+}
+
+export interface FriendBridgeUser {
+  username: string
+  nickname: string
+  avatarTempPath: string
+}
+
+export type FriendsBridgeResponse =
+  | { code: 0; data: FriendBridgeUser[] }
+  | { code: 1; data: [] }
+  | null
+
+export type FriendsBridgeCallback = (response: FriendsBridgeResponse) => void
+
+export interface GetFriendsParams {
+  /** 宿主授权弹窗展示的用途说明。 */
+  reason?: string
+}
+
+export type GetFriendsResponse =
+  | { code: 0; data: { friend_list_token: string; expires_in?: number } }
+  | {
+      code: 1 | 4 | 5 | 403
+      data?: { errCode?: string; permission?: string; bizCode?: string | number; message?: string } | null
+    }
+  | null
+
+export type GetFriendsCallback = (response: GetFriendsResponse) => void
+
 export interface NormalChatApi extends AdvancedChatApiExtension {
+      /** 选择好友，multiSelect 默认为 false */
+      chooseFriends(callback?: FriendsBridgeCallback): void
+      chooseFriends(multiSelect?: boolean, callback?: FriendsBridgeCallback): void
+      chooseFriends(params: ChooseFriendsParams, callback?: FriendsBridgeCallback): void
+      /** 获取短期好友列表凭证，供小程序后端换取好友列表。expires_in 单位为秒。 */
+      getFriends(callback?: GetFriendsCallback): void
+      getFriends(params: GetFriendsParams, callback?: GetFriendsCallback): void
       /**日志插件 */
       DebuggerLogSDK: {
         init: (data: {
@@ -684,30 +851,26 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
         useError: (codeInfo: Record<string, string>, fn: CustomToastType) => void
       }
       /**
-       * 获取配置
-       * @param callback 请求后执行函数
-       * @callback response 回调数据结构
-       * --response示例
-       * {
-       *   data: {
-       *     currency: "USDT",  //企业货币类型 string
-       *     workSpaceId: 1234,  //企业ID number
-       *     deviceInfo: { // 设备信息，可用来判断设备型号来做适配（iPhone DUO）
-       *       brand: 'samsung',
-       *       model: 'SM-S921Q'
-       *     }
-       *   },
-       *   code: 0 | 1 //0代表请求正常，并返回数据data；1代表请求报错
-       * }
-       * 非企业小程序时获取，data返回{}
-       * {
-       *   data: {}, code: 0 | 1
-       * }
-       * @example
-       * window.chat.getAppConfig((response: object) => {
-       *   console.log('appConfig ',response)
-       * });
-       */
+          * 获取配置
+          * @param callback 请求后执行函数
+          * @callback response 回调数据结构 
+          * --response示例
+          * { 
+          *   data: {
+          *     currency: "USDT",  //企业货币类型 string
+          *     workSpaceId: 1234  //企业ID number
+          *   },
+          *   code: 0 | 1 //0代表请求正常，并返回数据data；1代表请求报错
+          * }
+          * 非企业小程序时获取，data返回{}
+          * {
+          *   data: {}, code: 0 | 1
+          * }
+          * @example
+          * window.chat.getAppConfig((response: object) => {
+          *   console.log('appConfig ',response)
+          * });
+          */
       getAppConfig: (callback?: (response: object | null) => void) => void
 
       /**
@@ -721,16 +884,20 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
        *       top: 47.0,    //顶部安全距离 number
        *       bottom: 34.0  //底部安全距离 number
        *     },
-       *     languageCode: "zh"  //设备当前语言信息
+       *     languageCode: "zh", //设备当前语言信息
+       *     iPhoneDuoPadding: { top: 20, bottom: 0, left: 0, right: 84 } //可选，Duo 全屏四边逻辑像素
        *   },
        *   code: 0 | 1 //0代表请求正常，并返回数据data；1代表请求报错 
        * }
        * @example
-       * window.chat.getDeviceInfo((response: object) => {
-       *   console.log('deviceInfo ',response.data)
+       * window.chat.getDeviceInfo((response) => {
+       *   if (response?.code === 0) console.log(response.data?.iPhoneDuoPadding)
        * });
        */
-      getDeviceInfo: (callback?: (response: object | null) => void) => void
+      getDeviceInfo: (callback?: (response: DeviceInfoResponse | null) => void) => void
+
+      /** 请求 Flutter 宿主版本。普通版和高级版可能调不通。code 5 表示宿主不支持此桥。 */
+      postFlutterVersionUpdate: (callback?: (response: FlutterVersionResponse) => void) => void
 
       /**
        * 关闭进入小程序时客户端开启的loading
@@ -842,11 +1009,12 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
        *    "prepayId": "347djchd-3394-44-98dd-2323dc9cdjc" //Flutter 回传字段，预付订单号 string
        *  }
        * @example
-       * window.chat.openCashier({ prepay_id: "从后端获取预付订单号" }, () => {
+       * window.chat.openCashier({ prepay_id: "从后端获取预付订单号"}, () => {
        *   //收银台操作执行完后回调后续操作
        * })
        */
       openCashier: (params: { prepay_id: string }, callback?: (data: object | null) => void) => void
+
 
       /**
        * 分享链接
@@ -1184,7 +1352,7 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
       /** 往客户端获取全局存储的数据 */
       postReadGlobalLocalStorage: (params: object | null, callback: (data: object | null) => void) => void
       /** 打开 Webview */
-      onOpenWebview: (url: string) => void
+      onOpenWebview: (url: string, callback?: (response: OpenWebviewResponse) => void) => void
       /** 下载文件 */
       downloadFile: (url: string, options?: DownloadFileOptions) => Promise<DownloadFileResultData>
       /** 蓝牙 - 开始扫描附近设备 */
@@ -1195,8 +1363,8 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
       bluetoothConnect: (deviceId: string, callback?: (data: object | null) => void) => void
       /** 蓝牙 - 断开当前已连接的设备 */
       bluetoothDisconnect: (callback?: (data: object | null) => void) => void
-      /** 获取我的头像信息 */
-      getMyAvatarInfo: (callback?: (data: object | null) => void) => void
+      /** 获取当前账号的头像样式和可用的展示资料 */
+      getMyAvatarInfo: (callback?: MyAvatarInfoCallback) => void
       /** 关闭当前页面，回到控制台 */
       onHomeBack: () => void
       /** 根据聊天室 ID 直接进入聊天页 */
@@ -1211,25 +1379,25 @@ export interface NormalChatApi extends AdvancedChatApiExtension {
       setKeepScreenOn: (keepScreenOn: boolean, callback?: (data: object | null) => void) => void
       /** 显示 Flutter 原生 Toast */
       showToast: (params: ShowToastParams, callback?: (data: object | null) => void) => void
-      /** 关闭外部应用面板 */
+      /** 独占单文档 history 返回；自动确认 appId，每次注册新会话，返回解绑函数。重复注册或旧工作未结束时抛错。 */
+      onBackRequest: (handler: BackRequestHandler, options?: BackRequestOptions) => () => void
+      /** 一次注册应用内路由。使用现有网页路由时传 mode: 'router'。 */
+      createNavigation(options: ManagedNavigationOptions): MiniAppNavigation
+      createNavigation(options: RouterNavigationOptions): RouterNavigation
+      /** 关闭外部应用面板；onBackRequest 身份确认后，每个注册会话最多发送一次。 */
       closeApp: (callback?: (data: object | null) => void) => void
       /** 设置 Flutter 导航栏标题 */
       setNavigationBarTitle: (params: SetNavigationBarTitleParams, callback?: (data: object | null) => void) => void
+      /** 整体替换 Duo 原生导航按钮；点击事件通过 onNavBarClick 监听。 */
+      setNavigationBarButtons: (params: SetNavigationBarButtonsParams, callback?: (data: object | null) => void) => void
+      /** 监听 Duo 原生导航按钮的新点击事件，返回解绑函数。 */
+      onNavBarClick: (callback: (response: NavBarClickEvent) => void) => () => void
       /** 打开 Flutter 日期选择器 */
       showPicker: (params: ShowPickerParams, callback?: (data: object | null) => void) => void
       /** 获取当前网络类型 */
       getNetworkType: (callback?: (data: object | null) => void) => void
-      /** 获取组织架构数据 */
-      getOrgStructData: (callback?: (response: OrgStructResponse | null) => void) => void
       /** 隐藏系统键盘 */
       hideKeyboard: (callback?: (data: object | null) => void) => void
-      /** 打开好友选择页，默认单选；回包原样透传。 */
-      chooseFriends(callback?: (response: FriendsBridgeResponse | null) => void): void
-      chooseFriends(multiSelect?: boolean, callback?: (response: FriendsBridgeResponse | null) => void): void
-      chooseFriends(params: ChooseFriendsParams, callback?: (response: FriendsBridgeResponse | null) => void): void
-      /** 获取短期好友列表凭证；reason 用于宿主授权弹窗。 */
-      getFriends(callback?: (response: object | null) => void): void
-      getFriends(params: { reason?: string }, callback?: (response: object | null) => void): void
       /** 给好友发送消息 */
       sendMessageToFriend: (params: SendMessageToFriendParams, callback?: (data: object | null) => void) => void
       /**
